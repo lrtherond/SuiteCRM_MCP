@@ -1,0 +1,28 @@
+{
+    "name": "@modelcontextprotocol/server-suitecrm",
+    "version": "1.0.0",
+    "description": "MCP server for interacting with SuiteCRM JSON API (v8)",
+    "license": "MIT",
+    "type": "module",
+    "bin": {
+        "mcp-server-suitecrm": "dist/index.js"
+    },
+    "files": [
+        "dist"
+    ],
+    "scripts": {
+        "build": "tsc && shx chmod +x dist/*.js",
+        "prepare": "npm run build",
+        "watch": "tsc --watch"
+    },
+    "dependencies": {
+        "@modelcontextprotocol/sdk": "1.7.0",
+        "zod": "^3.24.2",
+        "zod-to-json-schema": "^3.24.4"
+    },
+    "devDependencies": {
+        "@types/node": "^22",
+        "shx": "^0.4.0",
+        "typescript": "^5.8.2"
+    }
+}
