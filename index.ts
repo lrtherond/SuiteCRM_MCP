@@ -4,8 +4,15 @@ import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+
+
+
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -1825,8 +1832,450 @@ const CONTACT_SPECIFIC_TOOLS: Tool[] = [
   },
 ];
 
-const TOOLS: Tool[] = [...LEAD_SPECIFIC_TOOLS, ...CONTACT_SPECIFIC_TOOLS];
 
+// ─── OPPORTUNITIES ───────────────────────────────────────────────────────────
+
+const CreateOpportunitySchema = z.object({
+  name: z.string().describe("Opportunity name"),
+  account_id: z.string().optional().describe("Related account ID"),
+  account_name: z.string().optional().describe("Related account name"),
+  amount: z.string().optional().describe("Expected revenue amount"),
+  close_date: z.string().optional().describe("Expected close date (YYYY-MM-DD)"),
+  sales_stage: z.string().optional().describe("Sales stage e.g. Prospecting, Qualification, Proposal, Closed Won, Closed Lost"),
+  probability: z.string().optional().describe("Probability of closing (0-100)"),
+  lead_source: z.string().optional().describe("Lead source"),
+  assigned_user_id: z.string().optional(),
+  description: z.string().optional(),
+});
+
+const SearchOpportunitiesSchema = z.object({
+  search_term: z.string().optional().describe("Search in name or description"),
+  account_name: z.string().optional().describe("Filter by account name"),
+  sales_stage: z.string().optional().describe("Filter by sales stage"),
+  assigned_user_id: z.string().optional().describe("Filter by assigned user"),
+  created_after: z.string().optional().describe("Filter by creation date (YYYY-MM-DD)"),
+  page: z.number().optional().default(1),
+  page_size: z.number().optional().default(20),
+});
+
+const UpdateOpportunitySchema = z.object({
+  opportunity_id: z.string().describe("ID of the opportunity to update"),
+  name: z.string().optional(),
+  amount: z.string().optional(),
+  close_date: z.string().optional(),
+  sales_stage: z.string().optional(),
+  probability: z.string().optional(),
+  description: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+});
+
+const GetOpportunitySchema = z.object({
+  opportunity_id: z.string().describe("ID of the opportunity"),
+});
+
+const OPPORTUNITY_TOOLS: Tool[] = [
+  {
+    name: "create_opportunity",
+    description: "Create a new opportunity in SuiteCRM.",
+    inputSchema: createToolSchema(CreateOpportunitySchema),
+  },
+  {
+    name: "search_opportunities",
+    description: "Search for opportunities by name, account, stage, or date.",
+    inputSchema: createToolSchema(SearchOpportunitiesSchema),
+  },
+  {
+    name: "update_opportunity",
+    description: "Update an existing opportunity (stage, amount, close date, etc.).",
+    inputSchema: createToolSchema(UpdateOpportunitySchema),
+  },
+  {
+    name: "get_opportunity",
+    description: "Get full details of an opportunity by its ID.",
+    inputSchema: createToolSchema(GetOpportunitySchema),
+  },
+];
+
+// ─── ACCOUNTS ────────────────────────────────────────────────────────────────
+
+const CreateAccountSchema = z.object({
+  name: z.string().describe("Account/company name"),
+  phone_office: z.string().optional().describe("Office phone number"),
+  website: z.string().optional().describe("Website URL"),
+  email: z.string().optional().describe("Primary email"),
+  billing_address_street: z.string().optional(),
+  billing_address_city: z.string().optional(),
+  billing_address_state: z.string().optional(),
+  billing_address_postalcode: z.string().optional(),
+  billing_address_country: z.string().optional(),
+  industry: z.string().optional().describe("Industry e.g. Technology, Finance, Healthcare"),
+  account_type: z.string().optional().describe("Type e.g. Customer, Partner, Prospect"),
+  assigned_user_id: z.string().optional(),
+  description: z.string().optional(),
+});
+
+const SearchAccountsSchema = z.object({
+  search_term: z.string().optional().describe("Search by name, email or phone"),
+  industry: z.string().optional(),
+  account_type: z.string().optional(),
+  page: z.number().optional().default(1),
+  page_size: z.number().optional().default(20),
+});
+
+const UpdateAccountSchema = z.object({
+  account_id: z.string().describe("ID of the account to update"),
+  name: z.string().optional(),
+  phone_office: z.string().optional(),
+  website: z.string().optional(),
+  industry: z.string().optional(),
+  account_type: z.string().optional(),
+  description: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+});
+
+const GetAccountSchema = z.object({
+  account_id: z.string().describe("ID of the account"),
+});
+
+const ACCOUNT_TOOLS: Tool[] = [
+  {
+    name: "create_account",
+    description: "Create a new account (company) in SuiteCRM.",
+    inputSchema: createToolSchema(CreateAccountSchema),
+  },
+  {
+    name: "search_accounts",
+    description: "Search for accounts by name, industry, or type.",
+    inputSchema: createToolSchema(SearchAccountsSchema),
+  },
+  {
+    name: "update_account",
+    description: "Update an existing account.",
+    inputSchema: createToolSchema(UpdateAccountSchema),
+  },
+  {
+    name: "get_account",
+    description: "Get full details of an account by its ID.",
+    inputSchema: createToolSchema(GetAccountSchema),
+  },
+];
+
+// ─── QUOTES ──────────────────────────────────────────────────────────────────
+
+const CreateQuoteSchema = z.object({
+  name: z.string().describe("Quote name/title"),
+  opportunity_id: z.string().optional().describe("Related opportunity ID"),
+  account_id: z.string().optional().describe("Related account ID"),
+  quote_stage: z.string().optional().describe("Stage: Draft, Delivered, On Hold, Confirmed, Closed Accepted, Closed Lost"),
+  valid_until: z.string().optional().describe("Expiry date (YYYY-MM-DD)"),
+  assigned_user_id: z.string().optional(),
+  description: z.string().optional(),
+  billing_address_street: z.string().optional(),
+  billing_address_city: z.string().optional(),
+  billing_address_country: z.string().optional(),
+});
+
+const SearchQuotesSchema = z.object({
+  search_term: z.string().optional().describe("Search by name"),
+  quote_stage: z.string().optional(),
+  account_id: z.string().optional(),
+  opportunity_id: z.string().optional(),
+  page: z.number().optional().default(1),
+  page_size: z.number().optional().default(20),
+});
+
+const UpdateQuoteSchema = z.object({
+  quote_id: z.string().describe("ID of the quote to update"),
+  name: z.string().optional(),
+  quote_stage: z.string().optional(),
+  valid_until: z.string().optional(),
+  description: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+});
+
+const GetQuoteSchema = z.object({
+  quote_id: z.string().describe("ID of the quote"),
+});
+
+const QUOTE_TOOLS: Tool[] = [
+  {
+    name: "create_quote",
+    description: "Create a new quote in SuiteCRM.",
+    inputSchema: createToolSchema(CreateQuoteSchema),
+  },
+  {
+    name: "search_quotes",
+    description: "Search for quotes by name, stage, or related account/opportunity.",
+    inputSchema: createToolSchema(SearchQuotesSchema),
+  },
+  {
+    name: "update_quote",
+    description: "Update an existing quote (stage, expiry, description).",
+    inputSchema: createToolSchema(UpdateQuoteSchema),
+  },
+  {
+    name: "get_quote",
+    description: "Get full details of a quote by its ID.",
+    inputSchema: createToolSchema(GetQuoteSchema),
+  },
+];
+
+// ─── MEETINGS ────────────────────────────────────────────────────────────────
+
+const CreateMeetingSchema = z.object({
+  name: z.string().describe("Meeting subject/title"),
+  date_start: z.string().describe("Start datetime (YYYY-MM-DD HH:MM:SS)"),
+  duration_hours: z.number().optional().default(1),
+  duration_minutes: z.number().optional().default(0),
+  location: z.string().optional(),
+  description: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+  status: z.string().optional().describe("Planned, Held, Not Held"),
+});
+
+const SearchMeetingsSchema = z.object({
+  search_term: z.string().optional().describe("Search by subject"),
+  status: z.string().optional(),
+  date_from: z.string().optional().describe("Filter from date (YYYY-MM-DD)"),
+  date_to: z.string().optional().describe("Filter to date (YYYY-MM-DD)"),
+  assigned_user_id: z.string().optional(),
+  page: z.number().optional().default(1),
+  page_size: z.number().optional().default(20),
+});
+
+const UpdateMeetingSchema = z.object({
+  meeting_id: z.string().describe("ID of the meeting to update"),
+  name: z.string().optional(),
+  date_start: z.string().optional(),
+  duration_hours: z.number().optional(),
+  location: z.string().optional(),
+  status: z.string().optional(),
+  description: z.string().optional(),
+});
+
+const MEETING_TOOLS: Tool[] = [
+  {
+    name: "create_meeting",
+    description: "Schedule a new meeting in SuiteCRM calendar.",
+    inputSchema: createToolSchema(CreateMeetingSchema),
+  },
+  {
+    name: "search_meetings",
+    description: "Search for meetings by subject, status, or date range.",
+    inputSchema: createToolSchema(SearchMeetingsSchema),
+  },
+  {
+    name: "update_meeting",
+    description: "Update an existing meeting (time, location, status).",
+    inputSchema: createToolSchema(UpdateMeetingSchema),
+  },
+];
+
+// ─── CALLS ───────────────────────────────────────────────────────────────────
+
+const CreateCallSchema = z.object({
+  name: z.string().describe("Call subject"),
+  date_start: z.string().describe("Call datetime (YYYY-MM-DD HH:MM:SS)"),
+  duration_hours: z.number().optional().default(0),
+  duration_minutes: z.number().optional().default(15),
+  direction: z.string().optional().describe("Inbound or Outbound"),
+  status: z.string().optional().describe("Planned, Held, Not Held"),
+  description: z.string().optional().describe("Call notes"),
+  assigned_user_id: z.string().optional(),
+});
+
+const SearchCallsSchema = z.object({
+  search_term: z.string().optional(),
+  status: z.string().optional(),
+  direction: z.string().optional(),
+  date_from: z.string().optional(),
+  date_to: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+  page: z.number().optional().default(1),
+  page_size: z.number().optional().default(20),
+});
+
+const CALL_TOOLS: Tool[] = [
+  {
+    name: "create_call",
+    description: "Log or schedule a call in SuiteCRM.",
+    inputSchema: createToolSchema(CreateCallSchema),
+  },
+  {
+    name: "search_calls",
+    description: "Search for calls by subject, status, direction, or date.",
+    inputSchema: createToolSchema(SearchCallsSchema),
+  },
+];
+
+// ─── TASKS ───────────────────────────────────────────────────────────────────
+
+const CreateTaskSchema = z.object({
+  name: z.string().describe("Task subject"),
+  date_due: z.string().optional().describe("Due date (YYYY-MM-DD)"),
+  status: z.string().optional().describe("Not Started, In Progress, Completed, Pending Input, Deferred"),
+  priority: z.string().optional().describe("High, Medium, Low"),
+  assigned_user_id: z.string().optional(),
+  contact_id: z.string().optional().describe("Related contact ID"),
+  parent_type: z.string().optional().describe("Related module e.g. Opportunities, Accounts"),
+  parent_id: z.string().optional().describe("Related record ID"),
+  description: z.string().optional(),
+});
+
+const SearchTasksSchema = z.object({
+  search_term: z.string().optional(),
+  status: z.string().optional(),
+  priority: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+  due_before: z.string().optional().describe("Filter tasks due before (YYYY-MM-DD)"),
+  page: z.number().optional().default(1),
+  page_size: z.number().optional().default(20),
+});
+
+const UpdateTaskSchema = z.object({
+  task_id: z.string().describe("ID of the task to update"),
+  name: z.string().optional(),
+  status: z.string().optional(),
+  priority: z.string().optional(),
+  date_due: z.string().optional(),
+  description: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+});
+
+const TASK_TOOLS: Tool[] = [
+  {
+    name: "create_task",
+    description: "Create a follow-up task in SuiteCRM.",
+    inputSchema: createToolSchema(CreateTaskSchema),
+  },
+  {
+    name: "search_tasks",
+    description: "Search for tasks by subject, status, priority, or due date.",
+    inputSchema: createToolSchema(SearchTasksSchema),
+  },
+  {
+    name: "update_task",
+    description: "Update a task (status, priority, due date).",
+    inputSchema: createToolSchema(UpdateTaskSchema),
+  },
+];
+
+// ─── CASES ───────────────────────────────────────────────────────────────────
+
+const CreateCaseSchema = z.object({
+  name: z.string().describe("Case subject/title"),
+  account_id: z.string().optional().describe("Related account ID"),
+  status: z.string().optional().describe("New, Assigned, In Review, Pending Input, Closed, Rejected"),
+  priority: z.string().optional().describe("P1, P2, P3, P4, P5 or High, Medium, Low"),
+  type: z.string().optional().describe("e.g. User, Administration, Product"),
+  description: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+});
+
+const SearchCasesSchema = z.object({
+  search_term: z.string().optional(),
+  status: z.string().optional(),
+  priority: z.string().optional(),
+  account_id: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+  page: z.number().optional().default(1),
+  page_size: z.number().optional().default(20),
+});
+
+const UpdateCaseSchema = z.object({
+  case_id: z.string().describe("ID of the case to update"),
+  name: z.string().optional(),
+  status: z.string().optional(),
+  priority: z.string().optional(),
+  description: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+});
+
+const CASE_TOOLS: Tool[] = [
+  {
+    name: "create_case",
+    description: "Create a support case in SuiteCRM.",
+    inputSchema: createToolSchema(CreateCaseSchema),
+  },
+  {
+    name: "search_cases",
+    description: "Search for support cases by subject, status, priority, or account.",
+    inputSchema: createToolSchema(SearchCasesSchema),
+  },
+  {
+    name: "update_case",
+    description: "Update a case status, priority, or description.",
+    inputSchema: createToolSchema(UpdateCaseSchema),
+  },
+];
+
+// ─── PRODUCTS ────────────────────────────────────────────────────────────────
+
+const SearchProductsSchema = z.object({
+  search_term: z.string().optional().describe("Search by product name"),
+  page: z.number().optional().default(1),
+  page_size: z.number().optional().default(20),
+});
+
+const GetProductSchema = z.object({
+  product_id: z.string().describe("ID of the product catalog item"),
+});
+
+const PRODUCT_TOOLS: Tool[] = [
+  {
+    name: "search_products",
+    description: "Search the product catalog in SuiteCRM.",
+    inputSchema: createToolSchema(SearchProductsSchema),
+  },
+  {
+    name: "get_product",
+    description: "Get full details of a product from the catalog.",
+    inputSchema: createToolSchema(GetProductSchema),
+  },
+];
+
+// ─── INVOICES ────────────────────────────────────────────────────────────────
+
+const SearchInvoicesSchema = z.object({
+  search_term: z.string().optional().describe("Search by invoice name/number"),
+  account_id: z.string().optional(),
+  invoice_status: z.string().optional().describe("Draft, Sent, Paid, Past Due"),
+  page: z.number().optional().default(1),
+  page_size: z.number().optional().default(20),
+});
+
+const GetInvoiceSchema = z.object({
+  invoice_id: z.string().describe("ID of the invoice"),
+});
+
+const UpdateInvoiceSchema = z.object({
+  invoice_id: z.string().describe("ID of the invoice to update"),
+  invoice_status: z.string().optional(),
+  description: z.string().optional(),
+  assigned_user_id: z.string().optional(),
+});
+
+const INVOICE_TOOLS: Tool[] = [
+  {
+    name: "search_invoices",
+    description: "Search for invoices by name, account, or status.",
+    inputSchema: createToolSchema(SearchInvoicesSchema),
+  },
+  {
+    name: "get_invoice",
+    description: "Get full details of an invoice by its ID.",
+    inputSchema: createToolSchema(GetInvoiceSchema),
+  },
+  {
+    name: "update_invoice",
+    description: "Update an invoice status or description.",
+    inputSchema: createToolSchema(UpdateInvoiceSchema),
+  },
+];
+
+const TOOLS: Tool[] = [...LEAD_SPECIFIC_TOOLS, ...CONTACT_SPECIFIC_TOOLS, ...OPPORTUNITY_TOOLS, ...ACCOUNT_TOOLS, ...QUOTE_TOOLS, ...MEETING_TOOLS, ...CALL_TOOLS, ...TASK_TOOLS, ...CASE_TOOLS, ...PRODUCT_TOOLS, ...INVOICE_TOOLS];
+
+function createMcpServer() {
 const server = new Server(
   {
     name: "suitecrm-mcp-server",
@@ -2127,6 +2576,317 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
+
+      // ── Opportunities ──
+      case "create_opportunity": {
+        const p = CreateOpportunitySchema.parse(args);
+        const attrs: Record<string, any> = { name: p.name };
+        if (p.account_id) attrs.account_id = p.account_id;
+        if (p.account_name) attrs.account_name = p.account_name;
+        if (p.amount) attrs.amount = p.amount;
+        if (p.close_date) attrs.date_closed = p.close_date;
+        if (p.sales_stage) attrs.sales_stage = p.sales_stage;
+        if (p.probability) attrs.probability = p.probability;
+        if (p.lead_source) attrs.lead_source = p.lead_source;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        if (p.description) attrs.description = p.description;
+        const r = await suiteCRMClient.setEntry("Opportunities", attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "search_opportunities": {
+        const p = SearchOpportunitiesSchema.parse(args);
+        const filter: Record<string, any> = {};
+        if (p.search_term) filter.name = { like: `%${p.search_term}%` };
+        if (p.sales_stage) filter.sales_stage = { eq: p.sales_stage };
+        if (p.assigned_user_id) filter.assigned_user_id = { eq: p.assigned_user_id };
+        if (p.created_after) filter.date_entered = { gte: p.created_after };
+        const r = await suiteCRMClient.getEntryList("Opportunities", filter, "-date_entered", p.page, p.page_size);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "update_opportunity": {
+        const p = UpdateOpportunitySchema.parse(args);
+        const attrs: Record<string, any> = {};
+        if (p.name) attrs.name = p.name;
+        if (p.amount) attrs.amount = p.amount;
+        if (p.close_date) attrs.date_closed = p.close_date;
+        if (p.sales_stage) attrs.sales_stage = p.sales_stage;
+        if (p.probability) attrs.probability = p.probability;
+        if (p.description) attrs.description = p.description;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        const r = await suiteCRMClient.updateEntry("Opportunities", p.opportunity_id, attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "get_opportunity": {
+        const p = GetOpportunitySchema.parse(args);
+        const r = await suiteCRMClient.getEntry("Opportunities", p.opportunity_id);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+
+      // ── Accounts ──
+      case "create_account": {
+        const p = CreateAccountSchema.parse(args);
+        const attrs: Record<string, any> = { name: p.name };
+        if (p.phone_office) attrs.phone_office = p.phone_office;
+        if (p.website) attrs.website = p.website;
+        if (p.email) attrs.email1 = p.email;
+        if (p.billing_address_street) attrs.billing_address_street = p.billing_address_street;
+        if (p.billing_address_city) attrs.billing_address_city = p.billing_address_city;
+        if (p.billing_address_state) attrs.billing_address_state = p.billing_address_state;
+        if (p.billing_address_postalcode) attrs.billing_address_postalcode = p.billing_address_postalcode;
+        if (p.billing_address_country) attrs.billing_address_country = p.billing_address_country;
+        if (p.industry) attrs.industry = p.industry;
+        if (p.account_type) attrs.account_type = p.account_type;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        if (p.description) attrs.description = p.description;
+        const r = await suiteCRMClient.setEntry("Accounts", attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "search_accounts": {
+        const p = SearchAccountsSchema.parse(args);
+        const filter: Record<string, any> = {};
+        if (p.search_term) filter.name = { like: `%${p.search_term}%` };
+        if (p.industry) filter.industry = { eq: p.industry };
+        if (p.account_type) filter.account_type = { eq: p.account_type };
+        const r = await suiteCRMClient.getEntryList("Accounts", filter, "name", p.page, p.page_size);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "update_account": {
+        const p = UpdateAccountSchema.parse(args);
+        const attrs: Record<string, any> = {};
+        if (p.name) attrs.name = p.name;
+        if (p.phone_office) attrs.phone_office = p.phone_office;
+        if (p.website) attrs.website = p.website;
+        if (p.industry) attrs.industry = p.industry;
+        if (p.account_type) attrs.account_type = p.account_type;
+        if (p.description) attrs.description = p.description;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        const r = await suiteCRMClient.updateEntry("Accounts", p.account_id, attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "get_account": {
+        const p = GetAccountSchema.parse(args);
+        const r = await suiteCRMClient.getEntry("Accounts", p.account_id);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+
+      // ── Quotes ──
+      case "create_quote": {
+        const p = CreateQuoteSchema.parse(args);
+        const attrs: Record<string, any> = { name: p.name };
+        if (p.opportunity_id) attrs.opportunity_id = p.opportunity_id;
+        if (p.account_id) attrs.billing_account_id = p.account_id;
+        if (p.quote_stage) attrs.quote_stage = p.quote_stage;
+        if (p.valid_until) attrs.valid_until = p.valid_until;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        if (p.description) attrs.description = p.description;
+        if (p.billing_address_street) attrs.billing_address_street = p.billing_address_street;
+        if (p.billing_address_city) attrs.billing_address_city = p.billing_address_city;
+        if (p.billing_address_country) attrs.billing_address_country = p.billing_address_country;
+        const r = await suiteCRMClient.setEntry("AOS_Quotes", attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "search_quotes": {
+        const p = SearchQuotesSchema.parse(args);
+        const filter: Record<string, any> = {};
+        if (p.search_term) filter.name = { like: `%${p.search_term}%` };
+        if (p.quote_stage) filter.quote_stage = { eq: p.quote_stage };
+        if (p.account_id) filter.billing_account_id = { eq: p.account_id };
+        if (p.opportunity_id) filter.opportunity_id = { eq: p.opportunity_id };
+        const r = await suiteCRMClient.getEntryList("AOS_Quotes", filter, "-date_entered", p.page, p.page_size);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "update_quote": {
+        const p = UpdateQuoteSchema.parse(args);
+        const attrs: Record<string, any> = {};
+        if (p.name) attrs.name = p.name;
+        if (p.quote_stage) attrs.quote_stage = p.quote_stage;
+        if (p.valid_until) attrs.valid_until = p.valid_until;
+        if (p.description) attrs.description = p.description;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        const r = await suiteCRMClient.updateEntry("AOS_Quotes", p.quote_id, attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "get_quote": {
+        const p = GetQuoteSchema.parse(args);
+        const r = await suiteCRMClient.getEntry("AOS_Quotes", p.quote_id);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+
+      // ── Meetings ──
+      case "create_meeting": {
+        const p = CreateMeetingSchema.parse(args);
+        const attrs: Record<string, any> = { name: p.name, date_start: p.date_start };
+        if (p.duration_hours !== undefined) attrs.duration_hours = String(p.duration_hours);
+        if (p.duration_minutes !== undefined) attrs.duration_minutes = String(p.duration_minutes);
+        if (p.location) attrs.location = p.location;
+        if (p.description) attrs.description = p.description;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        if (p.status) attrs.status = p.status;
+        const r = await suiteCRMClient.setEntry("Meetings", attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "search_meetings": {
+        const p = SearchMeetingsSchema.parse(args);
+        const filter: Record<string, any> = {};
+        if (p.search_term) filter.name = { like: `%${p.search_term}%` };
+        if (p.status) filter.status = { eq: p.status };
+        if (p.assigned_user_id) filter.assigned_user_id = { eq: p.assigned_user_id };
+        if (p.date_from) filter.date_start = { gte: p.date_from };
+        const r = await suiteCRMClient.getEntryList("Meetings", filter, "date_start", p.page, p.page_size);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "update_meeting": {
+        const p = UpdateMeetingSchema.parse(args);
+        const attrs: Record<string, any> = {};
+        if (p.name) attrs.name = p.name;
+        if (p.date_start) attrs.date_start = p.date_start;
+        if (p.duration_hours !== undefined) attrs.duration_hours = String(p.duration_hours);
+        if (p.location) attrs.location = p.location;
+        if (p.status) attrs.status = p.status;
+        if (p.description) attrs.description = p.description;
+        const r = await suiteCRMClient.updateEntry("Meetings", p.meeting_id, attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+
+      // ── Calls ──
+      case "create_call": {
+        const p = CreateCallSchema.parse(args);
+        const attrs: Record<string, any> = { name: p.name, date_start: p.date_start };
+        if (p.duration_hours !== undefined) attrs.duration_hours = String(p.duration_hours);
+        if (p.duration_minutes !== undefined) attrs.duration_minutes = String(p.duration_minutes);
+        if (p.direction) attrs.direction = p.direction;
+        if (p.status) attrs.status = p.status;
+        if (p.description) attrs.description = p.description;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        const r = await suiteCRMClient.setEntry("Calls", attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "search_calls": {
+        const p = SearchCallsSchema.parse(args);
+        const filter: Record<string, any> = {};
+        if (p.search_term) filter.name = { like: `%${p.search_term}%` };
+        if (p.status) filter.status = { eq: p.status };
+        if (p.direction) filter.direction = { eq: p.direction };
+        if (p.assigned_user_id) filter.assigned_user_id = { eq: p.assigned_user_id };
+        if (p.date_from) filter.date_start = { gte: p.date_from };
+        const r = await suiteCRMClient.getEntryList("Calls", filter, "-date_start", p.page, p.page_size);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+
+      // ── Tasks ──
+      case "create_task": {
+        const p = CreateTaskSchema.parse(args);
+        const attrs: Record<string, any> = { name: p.name };
+        if (p.date_due) attrs.date_due = p.date_due;
+        if (p.status) attrs.status = p.status;
+        if (p.priority) attrs.priority = p.priority;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        if (p.contact_id) attrs.contact_id = p.contact_id;
+        if (p.parent_type) attrs.parent_type = p.parent_type;
+        if (p.parent_id) attrs.parent_id = p.parent_id;
+        if (p.description) attrs.description = p.description;
+        const r = await suiteCRMClient.setEntry("Tasks", attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "search_tasks": {
+        const p = SearchTasksSchema.parse(args);
+        const filter: Record<string, any> = {};
+        if (p.search_term) filter.name = { like: `%${p.search_term}%` };
+        if (p.status) filter.status = { eq: p.status };
+        if (p.priority) filter.priority = { eq: p.priority };
+        if (p.assigned_user_id) filter.assigned_user_id = { eq: p.assigned_user_id };
+        if (p.due_before) filter.date_due = { lte: p.due_before };
+        const r = await suiteCRMClient.getEntryList("Tasks", filter, "date_due", p.page, p.page_size);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "update_task": {
+        const p = UpdateTaskSchema.parse(args);
+        const attrs: Record<string, any> = {};
+        if (p.name) attrs.name = p.name;
+        if (p.status) attrs.status = p.status;
+        if (p.priority) attrs.priority = p.priority;
+        if (p.date_due) attrs.date_due = p.date_due;
+        if (p.description) attrs.description = p.description;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        const r = await suiteCRMClient.updateEntry("Tasks", p.task_id, attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+
+      // ── Cases ──
+      case "create_case": {
+        const p = CreateCaseSchema.parse(args);
+        const attrs: Record<string, any> = { name: p.name };
+        if (p.account_id) attrs.account_id = p.account_id;
+        if (p.status) attrs.status = p.status;
+        if (p.priority) attrs.priority = p.priority;
+        if (p.type) attrs.type = p.type;
+        if (p.description) attrs.description = p.description;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        const r = await suiteCRMClient.setEntry("Cases", attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "search_cases": {
+        const p = SearchCasesSchema.parse(args);
+        const filter: Record<string, any> = {};
+        if (p.search_term) filter.name = { like: `%${p.search_term}%` };
+        if (p.status) filter.status = { eq: p.status };
+        if (p.priority) filter.priority = { eq: p.priority };
+        if (p.account_id) filter.account_id = { eq: p.account_id };
+        if (p.assigned_user_id) filter.assigned_user_id = { eq: p.assigned_user_id };
+        const r = await suiteCRMClient.getEntryList("Cases", filter, "-date_entered", p.page, p.page_size);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "update_case": {
+        const p = UpdateCaseSchema.parse(args);
+        const attrs: Record<string, any> = {};
+        if (p.name) attrs.name = p.name;
+        if (p.status) attrs.status = p.status;
+        if (p.priority) attrs.priority = p.priority;
+        if (p.description) attrs.description = p.description;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        const r = await suiteCRMClient.updateEntry("Cases", p.case_id, attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+
+      // ── Products ──
+      case "search_products": {
+        const p = SearchProductsSchema.parse(args);
+        const filter: Record<string, any> = {};
+        if (p.search_term) filter.name = { like: `%${p.search_term}%` };
+        const r = await suiteCRMClient.getEntryList("AOS_Products_Quotes", filter, "name", p.page, p.page_size);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "get_product": {
+        const p = GetProductSchema.parse(args);
+        const r = await suiteCRMClient.getEntry("AOS_Products_Quotes", p.product_id);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+
+      // ── Invoices ──
+      case "search_invoices": {
+        const p = SearchInvoicesSchema.parse(args);
+        const filter: Record<string, any> = {};
+        if (p.search_term) filter.name = { like: `%${p.search_term}%` };
+        if (p.account_id) filter.billing_account_id = { eq: p.account_id };
+        if (p.invoice_status) filter.invoice_status = { eq: p.invoice_status };
+        const r = await suiteCRMClient.getEntryList("AOS_Invoices", filter, "-date_entered", p.page, p.page_size);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "get_invoice": {
+        const p = GetInvoiceSchema.parse(args);
+        const r = await suiteCRMClient.getEntry("AOS_Invoices", p.invoice_id);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+      case "update_invoice": {
+        const p = UpdateInvoiceSchema.parse(args);
+        const attrs: Record<string, any> = {};
+        if (p.invoice_status) attrs.invoice_status = p.invoice_status;
+        if (p.description) attrs.description = p.description;
+        if (p.assigned_user_id) attrs.assigned_user_id = p.assigned_user_id;
+        const r = await suiteCRMClient.updateEntry("AOS_Invoices", p.invoice_id, attrs);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      }
+
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
@@ -2153,23 +2913,44 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 });
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+
+
+  return server;
+}
 
 async function runServer() {
-  const logFilePath = path.join(__dirname, "server.log");
+  const port = process.env.PORT ? parseInt(process.env.PORT, 10) : null;
 
-  try {
-    const transport = new StdioServerTransport();
-    await server.connect(transport);
-    logToFile("SuiteCRM MCP Server started successfully");
-  } catch (error) {
-    logToFile(
-      `Fatal error running server: ${
-        error instanceof Error ? error.stack : String(error)
-      }`
-    );
-    process.exit(1);
+  if (port) {
+    const express = (await import('express')).default;
+    const app = express();
+    app.use(express.json());
+
+    app.all('/mcp', async (req: any, res: any) => {
+      const mcpServer = createMcpServer();
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      await mcpServer.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    });
+
+    app.listen(port, () => {
+      logToFile('SuiteCRM MCP Streamable HTTP server started on port ' + port);
+    });
+  } else {
+    // Stdio mode (default): used when launched by an MCP host via subprocess
+    try {
+      const stdioServer = createMcpServer();
+      const transport = new StdioServerTransport();
+      await stdioServer.connect(transport);
+      logToFile("SuiteCRM MCP Server started successfully");
+    } catch (error) {
+      logToFile(
+        `Fatal error running server: ${
+          error instanceof Error ? error.stack : String(error)
+        }`
+      );
+      process.exit(1);
+    }
   }
 }
 
