@@ -99,6 +99,39 @@ SUITECRM_CLIENT_ID=your-oauth-client-id
 SUITECRM_CLIENT_SECRET=your-oauth-client-secret
 ```
 
+Optional:
+
+```bash
+# Transport. Defaults to "stdio" -- one server process per client, launched by
+# the MCP client itself. Set to "http" to run a single long-lived server that
+# several clients connect to over the network instead.
+MCP_TRANSPORT=stdio
+
+# Only used when MCP_TRANSPORT=http.
+MCP_HOST=127.0.0.1
+MCP_PORT=8000
+
+# Where the debug log is written. Defaults to server.log next to the compiled
+# bundle, which is usually read-only when running as a service account.
+SUITECRM_MCP_LOG=/var/log/suitecrm-mcp/server.log
+```
+
+#### HTTP transport
+
+With `MCP_TRANSPORT=http` the server exposes:
+
+| path | purpose |
+|------|---------|
+| `POST /mcp` | the MCP endpoint |
+| `GET /healthz` | liveness check, returns `ok` |
+
+It runs **stateless** -- a fresh server instance per request -- so restarting the
+process never leaves a client holding a session id that no longer exists.
+
+The HTTP transport has **no authentication of its own**; MCP does not define any
+for this transport. Bind it to a private address and restrict access at the
+network layer. Do not expose it to the public internet.
+
 ### 3. Claude Desktop Configuration
 
 Add to your Claude Desktop `claude_desktop_config.json`:

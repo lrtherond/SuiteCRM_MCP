@@ -6,6 +6,8 @@ import { fileURLToPath } from "url";
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import * as http from "node:http";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -38,10 +40,22 @@ if (
   process.exit(1);
 }
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Defaults to the previous location next to the compiled bundle. That path is
+// often read-only when the server runs as a service account, so allow an
+// override.
+const LOG_FILE =
+  process.env.SUITECRM_MCP_LOG || path.join(__dirname, "server.log");
+
 function logToFile(message: string): void {
-  const logFilePath = path.join(__dirname, "server.log");
   const timestamp = new Date().toISOString();
-  fs.appendFileSync(logFilePath, `${timestamp}: ${message}\n`);
+  try {
+    fs.appendFileSync(LOG_FILE, `${timestamp}: ${message}\n`);
+  } catch {
+    // Logging must never take the server down.
+  }
 }
 
 function logRequestError(url: string, error: any, response?: Response): void {
@@ -1827,7 +1841,12 @@ const CONTACT_SPECIFIC_TOOLS: Tool[] = [
 
 const TOOLS: Tool[] = [...LEAD_SPECIFIC_TOOLS, ...CONTACT_SPECIFIC_TOOLS];
 
-const server = new Server(
+// A Server binds to one transport, and the stateless HTTP transport wants a
+// fresh pair per request, so this is a factory rather than a singleton. The
+// SuiteCRM client stays shared deliberately: it caches the OAuth2 access token,
+// and one token per process is the point.
+function createServer(): Server {
+  const server = new Server(
   {
     name: "suitecrm-mcp-server",
     version: "1.0.0",
@@ -2153,15 +2172,94 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 });
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+  return server;
+}
+
+// Transport selection. stdio stays the default so existing configurations are
+// unaffected; set MCP_TRANSPORT=http to run one shared server that many clients
+// can reach over the network instead of one process per client.
+const MCP_TRANSPORT = (process.env.MCP_TRANSPORT || "stdio").toLowerCase();
+const MCP_HOST = process.env.MCP_HOST || "127.0.0.1";
+const MCP_PORT = Number(process.env.MCP_PORT || 8000);
+
+async function handleMcp(
+  req: http.IncomingMessage,
+  res: http.ServerResponse
+): Promise<void> {
+  // Stateless: a fresh Server+transport per request, so restarting the process
+  // never strands a client holding a session id that no longer exists.
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+  });
+  const server = createServer();
+  res.on("close", () => {
+    transport.close();
+    server.close();
+  });
+  await server.connect(transport);
+  await transport.handleRequest(req, res);
+}
+
+async function runHttpServer(): Promise<void> {
+  const httpServer = http.createServer((req, res) => {
+    const url = (req.url || "").split("?")[0];
+
+    if (url === "/healthz") {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok\n");
+      return;
+    }
+
+    if (url !== "/mcp") {
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("not found\n");
+      return;
+    }
+
+    handleMcp(req, res).catch((error) => {
+      logToFile(
+        `Request error: ${
+          error instanceof Error ? error.stack : String(error)
+        }`
+      );
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            error: { code: -32603, message: "Internal server error" },
+            id: null,
+          })
+        );
+      }
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    httpServer.once("error", reject);
+    httpServer.listen(MCP_PORT, MCP_HOST, resolve);
+  });
+
+  logToFile(
+    `SuiteCRM MCP Server listening on http://${MCP_HOST}:${MCP_PORT}/mcp`
+  );
+
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.on(sig, () => {
+      logToFile(`${sig} received, shutting down`);
+      httpServer.close(() => process.exit(0));
+    });
+  }
+}
 
 async function runServer() {
-  const logFilePath = path.join(__dirname, "server.log");
-
   try {
+    if (MCP_TRANSPORT === "http") {
+      await runHttpServer();
+      return;
+    }
     const transport = new StdioServerTransport();
-    await server.connect(transport);
+    await createServer().connect(transport);
     logToFile("SuiteCRM MCP Server started successfully");
   } catch (error) {
     logToFile(
