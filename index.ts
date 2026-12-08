@@ -44,6 +44,47 @@ function logToFile(message: string): void {
   fs.appendFileSync(logFilePath, `${timestamp}: ${message}\n`);
 }
 
+// Keys whose values must never reach the log. The token request carries the
+// SuiteCRM password and the OAuth2 client secret; the token *response* carries
+// the access and refresh tokens; and authenticated requests carry a bearer
+// header. All of them were previously written to server.log verbatim, on every
+// login and again on every token refresh.
+const SECRET_KEYS = [
+  "password",
+  "client_secret",
+  "refresh_token",
+  "access_token",
+];
+
+function redactObject<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(redactObject) as unknown as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (SECRET_KEYS.includes(k) && v) out[k] = "***redacted***";
+      else if (k.toLowerCase() === "authorization" && v)
+        out[k] = "Bearer ***redacted***";
+      else out[k] = redactObject(v);
+    }
+    return out as unknown as T;
+  }
+  return value;
+}
+
+// Response bodies arrive as raw JSON strings, so they need parsing before the
+// same treatment. Left untouched if it is not JSON.
+function redactBodyString(body: string): string {
+  try {
+    return JSON.stringify(redactObject(JSON.parse(body)));
+  } catch {
+    return body;
+  }
+}
+
+function redact(body: Record<string, unknown>): string {
+  return JSON.stringify(redactObject(body), null, 2);
+}
+
 function logRequestError(url: string, error: any, response?: Response): void {
   const timestamp = new Date().toISOString();
   const logMessage = [
@@ -137,7 +178,9 @@ export class SuiteCRMClient {
       body: options.body,
     };
 
-    logToFile(`API Request:\n${JSON.stringify(requestDetails, null, 2)}`);
+    logToFile(
+      `API Request:\n${JSON.stringify(redactObject(requestDetails), null, 2)}`
+    );
 
     try {
       const response = await fetch(url.toString(), {
@@ -156,7 +199,7 @@ export class SuiteCRMClient {
         status: response.status,
         statusText: response.statusText,
         headers: Object.fromEntries(response.headers.entries()),
-        body: responseBody,
+        body: redactBodyString(responseBody),
       };
 
       logToFile(`API Response:\n${JSON.stringify(responseDetails, null, 2)}`);
@@ -196,7 +239,7 @@ export class SuiteCRMClient {
     };
 
     logToFile(`LOGIN REQUEST: ${this.baseUrl + endpoint}`);
-    logToFile(`REQUEST BODY: ${JSON.stringify(requestBody, null, 2)}`);
+    logToFile(`REQUEST BODY: ${redact(requestBody)}`);
 
     try {
       const headers = { "Content-Type": "application/vnd.api+json" };
@@ -229,7 +272,7 @@ export class SuiteCRMClient {
     };
 
     logToFile(`REFRESH TOKEN REQUEST: ${this.baseUrl + endpoint}`);
-    logToFile(`REQUEST BODY: ${JSON.stringify(requestBody, null, 2)}`);
+    logToFile(`REQUEST BODY: ${redact(requestBody)}`);
 
     try {
       const headers = { "Content-Type": "application/vnd.api+json" };
